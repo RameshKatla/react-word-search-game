@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., v1.0.0)'
+        required: true
+
+jobs:
+  create-release:
+    name: Create Release
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Get version
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ github.event.inputs.version }}" >> $GITHUB_OUTPUT
+          else
+            echo "version=${GITHUB_REF#refs/tags/}" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Generate changelog
+        id: changelog
+        run: |
+          # Get previous tag
+          PREVIOUS_TAG=$(git describe --abbrev=0 --tags $(git rev-list --tags --skip=1 --max-count=1) 2>/dev/null || echo "")
+          
+          if [ -z "$PREVIOUS_TAG" ]; then
+            echo "First release - generating full changelog"
+            CHANGELOG=$(git log --pretty=format:"- %s (%h)" --no-merges)
+          else
+            echo "Generating changelog from $PREVIOUS_TAG to ${{ steps.version.outputs.version }}"
+            CHANGELOG=$(git log $PREVIOUS_TAG..${{ steps.version.outputs.version }} --pretty=format:"- %s (%h)" --no-merges)
+          fi
+          
+          # Save changelog to file
+          echo "$CHANGELOG" > CHANGELOG.txt
+          
+          # Group changes by type
+          echo "## 🚀 What's Changed" > RELEASE_NOTES.md
+          echo "" >> RELEASE_NOTES.md
+          
+          if echo "$CHANGELOG" | grep -q "^- feat:"; then
+            echo "### ✨ Features" >> RELEASE_NOTES.md
+            echo "$CHANGELOG" | grep "^- feat:" | sed 's/^- feat: /- /' >> RELEASE_NOTES.md
+            echo "" >> RELEASE_NOTES.md
+          fi
+          
+          if echo "$CHANGELOG" | grep -q "^- fix:"; then
+            echo "### 🐛 Bug Fixes" >> RELEASE_NOTES.md
+            echo "$CHANGELOG" | grep "^- fix:" | sed 's/^- fix: /- /' >> RELEASE_NOTES.md
+            echo "" >> RELEASE_NOTES.md
+          fi
+          
+          if echo "$CHANGELOG" | grep -q "^- docs:"; then
+            echo "### 📚 Documentation" >> RELEASE_NOTES.md
+            echo "$CHANGELOG" | grep "^- docs:" | sed 's/^- docs: /- /' >> RELEASE_NOTES.md
+            echo "" >> RELEASE_NOTES.md
+          fi
+          
+          if echo "$CHANGELOG" | grep -qE "^- (refactor|perf|style):"; then
+            echo "### 🔧 Code Improvements" >> RELEASE_NOTES.md
+            echo "$CHANGELOG" | grep -E "^- (refactor|perf|style):" | sed -E 's/^- (refactor|perf|style): /- /' >> RELEASE_NOTES.md
+            echo "" >> RELEASE_NOTES.md
+          fi
+          
+          if echo "$CHANGELOG" | grep -qE "^- (ci|build|chore):"; then
+            echo "### 🛠️ Infrastructure & Maintenance" >> RELEASE_NOTES.md
+            echo "$CHANGELOG" | grep -E "^- (ci|build|chore):" | sed -E 's/^- (ci|build|chore): /- /' >> RELEASE_NOTES.md
+            echo "" >> RELEASE_NOTES.md
+          fi
+          
+          echo "**Full Changelog**: https://github.com/${{ github.repository }}/compare/$PREVIOUS_TAG...${{ steps.version.outputs.version }}" >> RELEASE_NOTES.md
+      
+      - name: Build frontend for release
+        working-directory: ./frontend
+        run: |
+          npm ci
+          npm run build
+          tar -czf frontend-build-${{ steps.version.outputs.version }}.tar.gz dist/
+      
+      - name: Create Release
+        uses: softprops/action-gh-release@v1
+        with:
+          tag_name: ${{ steps.version.outputs.version }}
+          name: Release ${{ steps.version.outputs.version }}
+          body_path: RELEASE_NOTES.md
+          draft: false
+          prerelease: false
+          files: |
+            frontend/frontend-build-${{ steps.version.outputs.version }}.tar.gz
+            CHANGELOG.txt
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      
+      - name: Update Docker images with release tag
+        run: |
+          echo "Release ${{ steps.version.outputs.version }} created!"
+          echo "Docker images will be built with this tag by the Docker Build workflow"
+
+  notify-release:
+    name: Notify Release
+    runs-on: ubuntu-latest
+    needs: [create-release]
+    
+    steps:
+      - name: Create release summary
+        run: |
+          echo "## 🎉 Release Published" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ needs.create-release.outputs.version || github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Release URL:** https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "🚀 Docker images are being built with this release tag" >> $GITHUB_STEP_SUMMARY
+          echo "📦 Deployment can be triggered manually from the Actions tab" >> $GITHUB_STEP_SUMMARY

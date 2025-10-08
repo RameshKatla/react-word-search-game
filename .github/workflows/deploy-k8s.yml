@@ -1,0 +1,233 @@
+name: Deploy to Kubernetes
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Environment to deploy to'
+        required: true
+        default: 'staging'
+        type: choice
+        options:
+          - staging
+          - production
+      image_tag:
+        description: 'Docker image tag to deploy'
+        required: false
+        default: 'latest'
+  workflow_run:
+    workflows: ["Docker Build & Push"]
+    types:
+      - completed
+    branches: [main]
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_PREFIX: ${{ github.repository_owner }}
+
+jobs:
+  deploy:
+    name: Deploy to K8s
+    runs-on: ubuntu-latest
+    environment: ${{ github.event.inputs.environment || 'staging' }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set environment variables
+        run: |
+          if [ "${{ github.event.inputs.environment }}" = "production" ]; then
+            echo "NAMESPACE=wordsearch-prod" >> $GITHUB_ENV
+            echo "REPLICAS_FRONTEND=3" >> $GITHUB_ENV
+            echo "REPLICAS_BACKEND=3" >> $GITHUB_ENV
+          else
+            echo "NAMESPACE=wordsearch" >> $GITHUB_ENV
+            echo "REPLICAS_FRONTEND=2" >> $GITHUB_ENV
+            echo "REPLICAS_BACKEND=3" >> $GITHUB_ENV
+          fi
+          
+          IMAGE_TAG="${{ github.event.inputs.image_tag || 'latest' }}"
+          echo "IMAGE_TAG=$IMAGE_TAG" >> $GITHUB_ENV
+      
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'latest'
+      
+      - name: Configure kubectl
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > $HOME/.kube/config
+          chmod 600 $HOME/.kube/config
+      
+      - name: Verify cluster connection
+        run: |
+          kubectl cluster-info
+          kubectl get nodes
+      
+      - name: Create namespace if not exists
+        run: |
+          kubectl create namespace ${{ env.NAMESPACE }} --dry-run=client -o yaml | kubectl apply -f -
+      
+      - name: Create image pull secret
+        run: |
+          kubectl create secret docker-registry ghcr-secret \
+            --docker-server=${{ env.REGISTRY }} \
+            --docker-username=${{ github.actor }} \
+            --docker-password=${{ secrets.GITHUB_TOKEN }} \
+            --namespace=${{ env.NAMESPACE }} \
+            --dry-run=client -o yaml | kubectl apply -f -
+      
+      - name: Update Kubernetes manifests
+        run: |
+          # Update image references in manifests
+          sed -i "s|image: wordsearch-frontend:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-frontend:${{ env.IMAGE_TAG }}|g" k8s/frontend-deployment.yaml
+          sed -i "s|image: wordsearch-backend:.*|image: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-backend:${{ env.IMAGE_TAG }}|g" k8s/backend-deployment.yaml
+          
+          # Update imagePullPolicy
+          sed -i "s|imagePullPolicy: Never|imagePullPolicy: Always|g" k8s/frontend-deployment.yaml
+          sed -i "s|imagePullPolicy: Never|imagePullPolicy: Always|g" k8s/backend-deployment.yaml
+          
+          # Update replicas
+          sed -i "s|replicas: .*|replicas: ${{ env.REPLICAS_FRONTEND }}|g" k8s/frontend-deployment.yaml
+          sed -i "s|replicas: .*|replicas: ${{ env.REPLICAS_BACKEND }}|g" k8s/backend-deployment.yaml
+          
+          # Update namespace
+          sed -i "s|namespace: wordsearch|namespace: ${{ env.NAMESPACE }}|g" k8s/*.yaml
+      
+      - name: Deploy to Kubernetes
+        run: |
+          kubectl apply -f k8s/namespace.yaml
+          kubectl apply -f k8s/config-map.yaml
+          kubectl apply -f k8s/backend-deployment.yaml
+          kubectl apply -f k8s/backend-service.yaml
+          kubectl apply -f k8s/frontend-deployment.yaml
+          kubectl apply -f k8s/frontend-service.yaml
+          kubectl apply -f k8s/ingress.yaml
+          kubectl apply -f k8s/hpa.yaml
+      
+      - name: Wait for rollout
+        run: |
+          kubectl rollout status deployment/wordsearch-frontend -n ${{ env.NAMESPACE }} --timeout=5m
+          kubectl rollout status deployment/wordsearch-backend -n ${{ env.NAMESPACE }} --timeout=5m
+      
+      - name: Verify deployment
+        run: |
+          echo "=== Deployment Status ==="
+          kubectl get deployments -n ${{ env.NAMESPACE }}
+          
+          echo "=== Pods Status ==="
+          kubectl get pods -n ${{ env.NAMESPACE }}
+          
+          echo "=== Services ==="
+          kubectl get services -n ${{ env.NAMESPACE }}
+          
+          echo "=== HPA Status ==="
+          kubectl get hpa -n ${{ env.NAMESPACE }}
+      
+      - name: Run smoke tests
+        run: |
+          # Get service endpoint
+          FRONTEND_URL=$(kubectl get service wordsearch-frontend-service -n ${{ env.NAMESPACE }} -o jsonpath='{.status.loadBalancer.ingress[0].ip}' || echo "pending")
+          
+          if [ "$FRONTEND_URL" = "pending" ]; then
+            echo "LoadBalancer IP is pending, using port-forward for testing"
+            kubectl port-forward -n ${{ env.NAMESPACE }} svc/wordsearch-frontend-service 8080:80 &
+            sleep 5
+            FRONTEND_URL="localhost:8080"
+          fi
+          
+          echo "Testing frontend at: $FRONTEND_URL"
+          curl -f http://$FRONTEND_URL/ || echo "Frontend check failed (may be normal for port-forward)"
+          
+          # Test backend via internal service
+          BACKEND_POD=$(kubectl get pod -n ${{ env.NAMESPACE }} -l app=wordsearch-backend -o jsonpath='{.items[0].metadata.name}')
+          kubectl exec -n ${{ env.NAMESPACE }} $BACKEND_POD -- curl -f http://localhost:8000/health
+      
+      - name: Create deployment annotation
+        run: |
+          kubectl annotate deployment wordsearch-frontend -n ${{ env.NAMESPACE }} \
+            kubernetes.io/change-cause="Deployed by GitHub Actions - Run ${{ github.run_number }}" \
+            --overwrite
+          
+          kubectl annotate deployment wordsearch-backend -n ${{ env.NAMESPACE }} \
+            kubernetes.io/change-cause="Deployed by GitHub Actions - Run ${{ github.run_number }}" \
+            --overwrite
+      
+      - name: Show deployment history
+        run: |
+          echo "=== Frontend Deployment History ==="
+          kubectl rollout history deployment/wordsearch-frontend -n ${{ env.NAMESPACE }}
+          
+          echo "=== Backend Deployment History ==="
+          kubectl rollout history deployment/wordsearch-backend -n ${{ env.NAMESPACE }}
+      
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "=== Deployment failed - Pod logs ==="
+          kubectl logs -n ${{ env.NAMESPACE }} -l app=wordsearch-frontend --tail=100 || true
+          kubectl logs -n ${{ env.NAMESPACE }} -l app=wordsearch-backend --tail=100 || true
+          
+          echo "=== Pod descriptions ==="
+          kubectl describe pods -n ${{ env.NAMESPACE }} -l app=wordsearch-frontend || true
+          kubectl describe pods -n ${{ env.NAMESPACE }} -l app=wordsearch-backend || true
+
+  rollback:
+    name: Rollback on Failure
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: failure()
+    environment: ${{ github.event.inputs.environment || 'staging' }}
+    
+    steps:
+      - name: Setup kubectl
+        uses: azure/setup-kubectl@v4
+        with:
+          version: 'latest'
+      
+      - name: Configure kubectl
+        run: |
+          mkdir -p $HOME/.kube
+          echo "${{ secrets.KUBE_CONFIG }}" | base64 -d > $HOME/.kube/config
+          chmod 600 $HOME/.kube/config
+      
+      - name: Rollback deployments
+        run: |
+          NAMESPACE="${{ github.event.inputs.environment == 'production' && 'wordsearch-prod' || 'wordsearch' }}"
+          
+          echo "Rolling back deployments in namespace: $NAMESPACE"
+          kubectl rollout undo deployment/wordsearch-frontend -n $NAMESPACE
+          kubectl rollout undo deployment/wordsearch-backend -n $NAMESPACE
+          
+          echo "Waiting for rollback to complete..."
+          kubectl rollout status deployment/wordsearch-frontend -n $NAMESPACE --timeout=3m
+          kubectl rollout status deployment/wordsearch-backend -n $NAMESPACE --timeout=3m
+          
+          echo "Rollback completed successfully"
+
+  deployment-summary:
+    name: Deployment Summary
+    runs-on: ubuntu-latest
+    needs: [deploy]
+    if: always()
+    
+    steps:
+      - name: Generate summary
+        run: |
+          echo "## 🚀 Deployment Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Environment:** ${{ github.event.inputs.environment || 'staging' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Image Tag:** ${{ github.event.inputs.image_tag || 'latest' }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Status:** ${{ needs.deploy.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Triggered by:** ${{ github.actor }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Run ID:** ${{ github.run_number }}" >> $GITHUB_STEP_SUMMARY
+          
+          if [ "${{ needs.deploy.result }}" = "success" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "✅ Deployment completed successfully!" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "❌ Deployment failed. Check logs for details." >> $GITHUB_STEP_SUMMARY
+          fi

@@ -1,0 +1,26 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: wordsearch
+
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - backend-deployment.yaml
+  - backend-service.yaml
+  - frontend-deployment.yaml
+  - frontend-service.yaml
+  - ingress.yaml
+  - hpa-backend.yaml
+
+commonLabels:
+  app: word-search-game
+  version: v1.0.0
+
+images:
+  - name: wordsearch-backend
+    newName: your-registry/wordsearch-backend
+    newTag: latest
+  - name: wordsearch-frontend
+    newName: your-registry/wordsearch-frontend
+    newTag: latest

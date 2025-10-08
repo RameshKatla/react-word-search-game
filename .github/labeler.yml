@@ -1,0 +1,34 @@
+frontend:
+  - frontend/**/*
+  - frontend/**
+
+backend:
+  - backend/**/*
+  - backend/**
+
+docker:
+  - '**/Dockerfile*'
+  - 'docker-compose*.yml'
+  - '.dockerignore'
+
+kubernetes:
+  - k8s/**/*
+  - k8s/**
+
+ci-cd:
+  - .github/workflows/**
+  - .github/**/*.yml
+
+documentation:
+  - '**/*.md'
+  - docs/**/*
+
+dependencies:
+  - '**/package.json'
+  - '**/package-lock.json'
+  - '**/requirements.txt'
+
+tailwind:
+  - '**/tailwind.config.js'
+  - '**/postcss.config.js'
+  - 'frontend/src/index.css'

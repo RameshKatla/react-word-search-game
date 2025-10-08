@@ -1,0 +1,18 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wordsearch-config
+  namespace: wordsearch
+  labels:
+    app: word-search-game
+data:
+  # Backend configuration
+  backend.environment: "production"
+  backend.cors_origins: "http://wordsearch.local,https://wordsearch.local"
+  backend.max_words: "20"
+  backend.default_grid_size: "15"
+  
+  # Frontend configuration
+  frontend.api_url: "http://wordsearch.local/api"
+  frontend.title: "Word Search Game"
+  frontend.description: "Create and solve custom word search puzzles!"

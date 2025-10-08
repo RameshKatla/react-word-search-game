@@ -1,0 +1,235 @@
+name: Pull Request Checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+jobs:
+  pr-validation:
+    name: PR Validation
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      
+      - name: Validate PR title
+        run: |
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          
+          # Check if title follows conventional commits format
+          if ! echo "$PR_TITLE" | grep -qE "^(feat|fix|docs|style|refactor|test|chore|perf|ci|build|revert)(\(.+\))?: .+"; then
+            echo "❌ PR title must follow Conventional Commits format:"
+            echo "   feat: add new feature"
+            echo "   fix: bug fix"
+            echo "   docs: documentation changes"
+            echo "   style: code style changes"
+            echo "   refactor: code refactoring"
+            echo "   test: add or update tests"
+            echo "   chore: maintenance tasks"
+            echo "   perf: performance improvements"
+            echo "   ci: CI/CD changes"
+            echo "   build: build system changes"
+            echo "   revert: revert previous commit"
+            exit 1
+          fi
+          
+          echo "✅ PR title follows Conventional Commits format"
+      
+      - name: Check for breaking changes
+        run: |
+          # Check if PR description mentions breaking changes
+          if grep -qi "breaking change" <<< "${{ github.event.pull_request.body }}"; then
+            echo "⚠️ This PR contains breaking changes"
+            echo "breaking-change=true" >> $GITHUB_OUTPUT
+          fi
+      
+      - name: Label PR
+        uses: actions/labeler@v5
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+  changed-files:
+    name: Detect Changed Files
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.filter.outputs.frontend }}
+      backend: ${{ steps.filter.outputs.backend }}
+      k8s: ${{ steps.filter.outputs.k8s }}
+      docker: ${{ steps.filter.outputs.docker }}
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Check changed files
+        uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          filters: |
+            frontend:
+              - 'frontend/**'
+            backend:
+              - 'backend/**'
+            k8s:
+              - 'k8s/**'
+            docker:
+              - '**/Dockerfile*'
+              - 'docker-compose*.yml'
+
+  frontend-check:
+    name: Frontend Changes Check
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.frontend == 'true'
+    
+    defaults:
+      run:
+        working-directory: ./frontend
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+      
+      - name: Install dependencies
+        run: npm ci
+      
+      - name: Run linter
+        run: npm run lint
+      
+      - name: Build
+        run: npm run build
+      
+      - name: Check bundle size
+        run: |
+          BUNDLE_SIZE=$(du -sh dist | cut -f1)
+          echo "Bundle size: $BUNDLE_SIZE"
+          echo "bundle-size=$BUNDLE_SIZE" >> $GITHUB_OUTPUT
+      
+      - name: Comment bundle size on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const bundleSize = '${{ steps.check.outputs.bundle-size }}';
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: `📦 Frontend bundle size: **${bundleSize}**`
+            })
+
+  backend-check:
+    name: Backend Changes Check
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.backend == 'true'
+    
+    defaults:
+      run:
+        working-directory: ./backend
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+          cache-dependency-path: backend/requirements.txt
+      
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install flake8 bandit safety
+      
+      - name: Run flake8
+        run: flake8 . --max-line-length=127 --statistics
+        continue-on-error: true
+      
+      - name: Run bandit security scan
+        run: bandit -r app/ -f json -o bandit-report.json
+        continue-on-error: true
+      
+      - name: Check dependencies for vulnerabilities
+        run: safety check --json
+        continue-on-error: true
+
+  docker-check:
+    name: Docker Changes Check
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.docker == 'true'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Lint Dockerfiles
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: frontend/Dockerfile
+          failure-threshold: warning
+        continue-on-error: true
+      
+      - name: Lint Backend Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: backend/Dockerfile
+          failure-threshold: warning
+        continue-on-error: true
+
+  k8s-check:
+    name: Kubernetes Manifests Check
+    runs-on: ubuntu-latest
+    needs: changed-files
+    if: needs.changed-files.outputs.k8s == 'true'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Validate Kubernetes manifests
+        uses: instrumenta/kubeval-action@master
+        with:
+          files: k8s/
+        continue-on-error: true
+      
+      - name: Run kube-linter
+        uses: stackrox/kube-linter-action@v1
+        with:
+          directory: k8s/
+        continue-on-error: true
+
+  pr-summary:
+    name: PR Summary
+    runs-on: ubuntu-latest
+    needs: [pr-validation, frontend-check, backend-check, docker-check, k8s-check]
+    if: always()
+    
+    steps:
+      - name: Generate PR summary
+        run: |
+          echo "## 🔍 PR Check Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**PR Title:** ${{ github.event.pull_request.title }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Author:** ${{ github.event.pull_request.user.login }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Branch:** ${{ github.head_ref }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Check Results:" >> $GITHUB_STEP_SUMMARY
+          echo "- PR Validation: ${{ needs.pr-validation.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Frontend Check: ${{ needs.frontend-check.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Backend Check: ${{ needs.backend-check.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- Docker Check: ${{ needs.docker-check.result }}" >> $GITHUB_STEP_SUMMARY
+          echo "- K8s Check: ${{ needs.k8s-check.result }}" >> $GITHUB_STEP_SUMMARY

@@ -1,0 +1,44 @@
+version: '3.8'
+
+services:
+  wordsearch-backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: wordsearch-backend
+    ports:
+      - "8000:8000"
+    environment:
+      - PYTHONPATH=/app
+      - ENVIRONMENT=production
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s
+    networks:
+      - wordsearch-network
+
+  wordsearch-frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: wordsearch-frontend
+    ports:
+      - "80:80"
+    depends_on:
+      wordsearch-backend:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - wordsearch-network
+
+networks:
+  wordsearch-network:
+    driver: bridge
+
+volumes:
+  backend-data:
+    driver: local
