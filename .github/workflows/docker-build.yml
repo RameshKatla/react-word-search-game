@@ -18,7 +18,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_PREFIX: ${{ github.repository_owner }}
+  # Convert repository owner to lowercase for GHCR compatibility
+  IMAGE_PREFIX: rameshkatla
 
 jobs:
   build-frontend:
