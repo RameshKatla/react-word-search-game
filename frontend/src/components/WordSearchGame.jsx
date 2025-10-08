@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import WordInput from './WordInput';
 import GameGrid from './GameGrid';
 import WordBank from './WordBank';
@@ -49,7 +49,7 @@ const WordSearchGame = () => {
     }
   };
 
-  const validateWord = async (startRow, startCol, endRow, endCol, expectedWord) => {
+  const validateWord = useCallback(async (startRow, startCol, endRow, endCol, expectedWord) => {
     try {
       const response = await fetch(`${API_BASE_URL}/validate-word`, {
         method: 'POST',
@@ -72,7 +72,7 @@ const WordSearchGame = () => {
       console.error('Validation error:', err);
       return { valid: false, message: 'Validation failed' };
     }
-  };
+  }, [puzzle]);
 
   const handleCellSelection = useCallback(async (row, col, isMouseDown) => {
     if (gameState !== 'playing' || !puzzle) return;
@@ -122,7 +122,7 @@ const WordSearchGame = () => {
       setSelectedCells([]);
       setStartCell(null);
     }
-  }, [gameState, puzzle, isSelecting, startCell, foundWords]);
+  }, [gameState, puzzle, isSelecting, startCell, foundWords, validateWord]);
 
   const handleCellHover = useCallback((row, col) => {
     if (isSelecting && startCell) {
