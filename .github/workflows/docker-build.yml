@@ -196,7 +196,7 @@ jobs:
           docker tag ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-backend:latest wordsearch-backend:latest
       
       - name: Start services with Docker Compose
-        run: docker-compose up -d
+        run: docker compose up -d
       
       - name: Wait for services to be healthy
         run: |
@@ -222,11 +222,11 @@ jobs:
       
       - name: Show logs on failure
         if: failure()
-        run: docker-compose logs
+        run: docker compose logs
       
       - name: Cleanup
         if: always()
-        run: docker-compose down -v
+        run: docker compose down -v
 
   build-summary:
     name: Build Summary
