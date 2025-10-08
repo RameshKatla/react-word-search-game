@@ -201,24 +201,85 @@ jobs:
       - name: Wait for services to be healthy
         run: |
           echo "Waiting for services to start..."
-          sleep 30
           
-          # Check backend health
-          curl --retry 10 --retry-delay 5 --retry-connrefused http://localhost:8000/health
+          # Wait for backend to be healthy (with docker-compose health check)
+          timeout 120 bash -c 'until docker compose ps | grep -q "wordsearch-backend.*healthy"; do echo "Waiting for backend..."; sleep 5; done' || {
+            echo "Backend failed to become healthy"
+            docker compose ps
+            docker compose logs wordsearch-backend
+            exit 1
+          }
           
-          # Check frontend
-          curl --retry 10 --retry-delay 5 --retry-connrefused http://localhost:80
+          echo "Backend is healthy!"
+          
+          # Wait for frontend container to be running
+          timeout 60 bash -c 'until docker compose ps | grep -q "wordsearch-frontend.*Up"; do echo "Waiting for frontend..."; sleep 5; done' || {
+            echo "Frontend failed to start"
+            docker compose ps
+            docker compose logs wordsearch-frontend
+            exit 1
+          }
+          
+          echo "Frontend is running!"
+          
+          # Additional wait for frontend to be ready to accept connections
+          sleep 10
+      
+      - name: Check service status
+        run: |
+          echo "=== Docker Compose Services ==="
+          docker compose ps
+          echo ""
+          echo "=== Container Details ==="
+          docker ps
+      
+      - name: Test backend health
+        run: |
+          # Test backend health endpoint
+          response=$(curl -f -s http://localhost:8000/health)
+          echo "Backend health check response: $response"
+          
+          if echo "$response" | grep -q "healthy"; then
+            echo "✅ Backend health check passed"
+          else
+            echo "❌ Backend health check failed"
+            exit 1
+          fi
+      
+      - name: Test frontend availability
+        run: |
+          # Test frontend (should return HTML)
+          http_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:80)
+          echo "Frontend HTTP status code: $http_code"
+          
+          if [ "$http_code" = "200" ] || [ "$http_code" = "304" ]; then
+            echo "✅ Frontend is accessible"
+          else
+            echo "❌ Frontend returned unexpected status code: $http_code"
+            echo "Frontend logs:"
+            docker compose logs wordsearch-frontend
+            exit 1
+          fi
       
       - name: Test API endpoints
         run: |
-          # Test health endpoint
-          response=$(curl -s http://localhost:8000/health)
-          echo "Health check response: $response"
+          echo "=== Testing API Endpoints ==="
           
           # Test generate puzzle endpoint
-          curl -X POST http://localhost:8000/generate-puzzle \
+          response=$(curl -s -X POST http://localhost:8000/generate-puzzle \
             -H "Content-Type: application/json" \
-            -d '{"words": ["hello", "world", "test"], "grid_size": 10}'
+            -d '{"words": ["hello", "world", "test"], "grid_size": 10}')
+          
+          echo "Generate puzzle response: $response"
+          
+          # Check if response contains expected fields
+          if echo "$response" | grep -q "grid"; then
+            echo "✅ Generate puzzle endpoint working"
+          else
+            echo "❌ Generate puzzle endpoint failed"
+            echo "Response: $response"
+            exit 1
+          fi
       
       - name: Show logs on failure
         if: failure()
