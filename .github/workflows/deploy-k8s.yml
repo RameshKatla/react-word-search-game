@@ -1,5 +1,16 @@
 name: Deploy to Kubernetes
 
+# This workflow deploys to a Kubernetes cluster
+# Prerequisites:
+#   1. Add KUBE_CONFIG secret to GitHub repository
+#      (Settings → Secrets → Actions → New secret)
+#   2. KUBE_CONFIG should be base64-encoded kubeconfig
+#      Command: cat ~/.kube/config | base64 | pbcopy
+#   3. Ensure your cluster is accessible from GitHub Actions
+#
+# Note: This workflow is disabled for automatic deployment.
+#       Use manual trigger (Actions → Deploy to Kubernetes → Run workflow)
+
 on:
   workflow_dispatch:
     inputs:
@@ -15,11 +26,13 @@ on:
         description: 'Docker image tag to deploy'
         required: false
         default: 'latest'
-  workflow_run:
-    workflows: ["Docker Build & Push"]
-    types:
-      - completed
-    branches: [main]
+  # Disabled automatic deployment after Docker build
+  # Uncomment below to enable automatic deployment
+  # workflow_run:
+  #   workflows: ["Docker Build & Push"]
+  #   types:
+  #     - completed
+  #   branches: [main]
 
 env:
   REGISTRY: ghcr.io
@@ -30,10 +43,24 @@ jobs:
     name: Deploy to K8s
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.environment || 'staging' }}
+    # Only run if KUBE_CONFIG secret is configured
+    if: ${{ secrets.KUBE_CONFIG != '' }}
     
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+      
+      - name: Verify KUBE_CONFIG secret
+        run: |
+          if [ -z "${{ secrets.KUBE_CONFIG }}" ]; then
+            echo "❌ KUBE_CONFIG secret is not configured"
+            echo "Please add your kubeconfig as a base64-encoded secret named KUBE_CONFIG"
+            echo "To create the secret:"
+            echo "  cat ~/.kube/config | base64 | pbcopy"
+            echo "Then add it to Settings → Secrets → Actions → New secret"
+            exit 1
+          fi
+          echo "✅ KUBE_CONFIG secret is configured"
       
       - name: Set environment variables
         run: |
