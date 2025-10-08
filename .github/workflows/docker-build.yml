@@ -248,18 +248,51 @@ jobs:
       
       - name: Test frontend availability
         run: |
-          # Test frontend (should return HTML)
-          http_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:80)
-          echo "Frontend HTTP status code: $http_code"
+          echo "=== Testing Frontend ==="
           
-          if [ "$http_code" = "200" ] || [ "$http_code" = "304" ]; then
-            echo "✅ Frontend is accessible"
-          else
-            echo "❌ Frontend returned unexpected status code: $http_code"
-            echo "Frontend logs:"
-            docker compose logs wordsearch-frontend
-            exit 1
-          fi
+          # Show container logs first
+          echo "Frontend container logs:"
+          docker compose logs --tail=50 wordsearch-frontend
+          
+          # Test frontend with retries (Nginx might take a moment to start)
+          max_attempts=15
+          attempt=1
+          
+          while [ $attempt -le $max_attempts ]; do
+            echo "Attempt $attempt/$max_attempts: Testing frontend..."
+            
+            # Try to connect with detailed error output
+            if curl -f -s -m 5 http://localhost:80 > /dev/null 2>&1; then
+              http_code=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:80)
+              echo "✅ Frontend is accessible (HTTP $http_code)"
+              exit 0
+            else
+              curl_exit_code=$?
+              echo "⚠️ Frontend not ready yet (curl exit code: $curl_exit_code)"
+              
+              if [ $attempt -eq $max_attempts ]; then
+                echo "❌ Frontend failed to become accessible after $max_attempts attempts"
+                echo ""
+                echo "=== Detailed Diagnostics ==="
+                echo "Container status:"
+                docker compose ps wordsearch-frontend
+                echo ""
+                echo "Container logs:"
+                docker compose logs wordsearch-frontend
+                echo ""
+                echo "Port bindings:"
+                docker port wordsearch-frontend
+                echo ""
+                echo "Network test:"
+                curl -v http://localhost:80 || true
+                exit 1
+              fi
+              
+              sleep 5
+            fi
+            
+            attempt=$((attempt + 1))
+          done
       
       - name: Test API endpoints
         run: |
