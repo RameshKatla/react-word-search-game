@@ -1,34 +1,44 @@
 frontend:
-  - frontend/**/*
-  - frontend/**
+  - changed-files:
+    - any-glob-to-any-file: 'frontend/**/*'
 
 backend:
-  - backend/**/*
-  - backend/**
+  - changed-files:
+    - any-glob-to-any-file: 'backend/**/*'
 
 docker:
-  - '**/Dockerfile*'
-  - 'docker-compose*.yml'
-  - '.dockerignore'
+  - changed-files:
+    - any-glob-to-any-file:
+      - '**/Dockerfile*'
+      - 'docker-compose*.yml'
+      - '.dockerignore'
 
 kubernetes:
-  - k8s/**/*
-  - k8s/**
+  - changed-files:
+    - any-glob-to-any-file: 'k8s/**/*'
 
 ci-cd:
-  - .github/workflows/**
-  - .github/**/*.yml
+  - changed-files:
+    - any-glob-to-any-file:
+      - '.github/workflows/**'
+      - '.github/**/*.yml'
 
 documentation:
-  - '**/*.md'
-  - docs/**/*
+  - changed-files:
+    - any-glob-to-any-file:
+      - '**/*.md'
+      - 'docs/**/*'
 
 dependencies:
-  - '**/package.json'
-  - '**/package-lock.json'
-  - '**/requirements.txt'
+  - changed-files:
+    - any-glob-to-any-file:
+      - '**/package.json'
+      - '**/package-lock.json'
+      - '**/requirements.txt'
 
 tailwind:
-  - '**/tailwind.config.js'
-  - '**/postcss.config.js'
-  - 'frontend/src/index.css'
+  - changed-files:
+    - any-glob-to-any-file:
+      - '**/tailwind.config.js'
+      - '**/postcss.config.js'
+      - 'frontend/src/index.css'
