@@ -14,7 +14,7 @@ app.use(express.static(path.join(__dirname, 'dist')));
 
 // API proxy
 app.use('/api', createProxyMiddleware({
-  target: 'http://wordsearch-backend-service:8000',
+  target: process.env.BACKEND_URL || 'http://wordsearch-backend:8000',
   changeOrigin: true,
   pathRewrite: {
     '^/api': '', // remove /api prefix when forwarding
