@@ -70,12 +70,16 @@ jobs:
           cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
       
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v1
-        with:
-          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-frontend
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
+      # Attestation disabled - requires repository attestations to be enabled
+      # Uncomment and configure repository settings to enable:
+      # Settings → Actions → General → Artifact attestations
+      # - name: Generate artifact attestation
+      #   uses: actions/attest-build-provenance@v1
+      #   if: github.event_name != 'pull_request'
+      #   with:
+      #     subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-frontend
+      #     subject-digest: ${{ steps.build.outputs.digest }}
+      #     push-to-registry: true
 
   build-backend:
     name: Build Backend Image
@@ -126,12 +130,16 @@ jobs:
           cache-to: type=gha,mode=max
           platforms: linux/amd64,linux/arm64
       
-      - name: Generate artifact attestation
-        uses: actions/attest-build-provenance@v1
-        with:
-          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-backend
-          subject-digest: ${{ steps.build.outputs.digest }}
-          push-to-registry: true
+      # Attestation disabled - requires repository attestations to be enabled
+      # Uncomment and configure repository settings to enable:
+      # Settings → Actions → General → Artifact attestations
+      # - name: Generate artifact attestation
+      #   uses: actions/attest-build-provenance@v1
+      #   if: github.event_name != 'pull_request'
+      #   with:
+      #     subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_PREFIX }}/wordsearch-backend
+      #     subject-digest: ${{ steps.build.outputs.digest }}
+      #     push-to-registry: true
 
   scan-images:
     name: Scan Docker Images
